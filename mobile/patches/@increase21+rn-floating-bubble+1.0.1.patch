@@ -561,10 +561,10 @@ index 39c15a4..a2a47df 100644
      private fun isBubbleServiceRunning(): Boolean {
          val manager = reactContext.getSystemService(Context.ACTIVITY_SERVICE)
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
-index 856d4d7..d7edd89 100644
+index 856d4d7..aacd312 100644
 --- a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
-@@ -1,51 +1,88 @@
+@@ -1,51 +1,89 @@
  package com.rnfloatingbubble
  
 +import android.Manifest
@@ -606,6 +606,7 @@ index 856d4d7..d7edd89 100644
  import android.view.Gravity
  import android.view.MotionEvent
  import android.view.View
++import android.view.ViewTreeObserver
 +import android.view.ViewGroup
  import android.view.WindowManager
  import android.view.animation.OvershootInterpolator
@@ -664,7 +665,7 @@ index 856d4d7..d7edd89 100644
      // -------------------------------------------------------------------------
      // Companion / constants
      // -------------------------------------------------------------------------
-@@ -56,11 +93,231 @@ class FloatingBubbleService : Service() {
+@@ -56,11 +94,231 @@ class FloatingBubbleService : Service() {
          const val EXTRA_ICON              = "icon"
          const val EXTRA_INITIAL_X         = "initialX"
          const val EXTRA_INITIAL_Y         = "initialY"
@@ -896,7 +897,7 @@ index 856d4d7..d7edd89 100644
      }
  
      // -------------------------------------------------------------------------
-@@ -68,15 +325,64 @@ class FloatingBubbleService : Service() {
+@@ -68,15 +326,64 @@ class FloatingBubbleService : Service() {
      // -------------------------------------------------------------------------
  
      private var windowManager: WindowManager?       = null
@@ -963,7 +964,7 @@ index 856d4d7..d7edd89 100644
  
      // -------------------------------------------------------------------------
      // Service lifecycle
-@@ -86,28 +392,56 @@ class FloatingBubbleService : Service() {
+@@ -86,28 +393,56 @@ class FloatingBubbleService : Service() {
  
      override fun onCreate() {
          super.onCreate()
@@ -1023,7 +1024,7 @@ index 856d4d7..d7edd89 100644
          removeBubble()
      }
  
-@@ -118,13 +452,108 @@ class FloatingBubbleService : Service() {
+@@ -118,13 +453,108 @@ class FloatingBubbleService : Service() {
      private fun setupBubble() {
          windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
  
@@ -1137,7 +1138,7 @@ index 856d4d7..d7edd89 100644
  
          val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
              WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-@@ -132,107 +561,934 @@ class FloatingBubbleService : Service() {
+@@ -132,107 +562,955 @@ class FloatingBubbleService : Service() {
              @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
  
          params = WindowManager.LayoutParams(
@@ -1384,9 +1385,45 @@ index 856d4d7..d7edd89 100644
 +        val width = applyRowFrame(1f, dp2px(PILL_WIDTH_DP))
 +        row.visibility = View.VISIBLE
 +        switchWindow(width, dp2px(LISTENING_HEIGHT_DP))
-+        // The microphone (audio setup, foreground-type switch) starts right after this frame is
-+        // drawn, so its setup never delays the bubble opening. One frame is ~16 ms of audio.
-+        mainHandler.post { if (bubbleMode == BubbleMode.LISTENING) startSpeechRecognition() }
++        startMicAfterOpenFrame()
++    }
++
+     /**
+-     * Resolves the bubble icon following the three-tier priority:
+-     *
+-     * 1. **Developer base64** — if [iconBase64] is non-null and decodable, it is
+-     *    scaled to [sizePx] × [sizePx] and clipped to a circle.
+-     * 2. **Launcher icon** — if [useLauncherIcon] is true, the app's own launcher
+-     *    icon (as returned by [android.content.pm.PackageManager.getApplicationIcon])
+-     *    is scaled and clipped to a circle.
+-     * 3. **Colour circle** — a simple filled circle in [bubbleColor] with a drop
+-     *    shadow (always succeeds).
++     * Starts the microphone only once the open row has really been drawn. A resize can take two
++     * layout passes on Android 14+, and the mic setup (foreground switch, socket, AudioRecord;
++     * ~400 ms on the emulator) run between them held the open row back while the old circle sat
++     * at the new spot. A frame or two is ~16-30 ms of audio, which the stream doesn't miss.
+      */
+-    private fun resolveIcon(sizePx: Int): Bitmap {
+-        // 1. Developer-supplied base64 image
+-        iconBase64?.let { b64 ->
+-            decodeBase64Bitmap(b64)?.let { raw ->
+-                return clipToCircle(scaleBitmap(raw, sizePx))
+-            }
++    private fun startMicAfterOpenFrame() {
++        val view = bubbleView ?: return startSpeechRecognition()
++        var started = false
++        var listener: ViewTreeObserver.OnDrawListener? = null
++        val start = Runnable {
++            if (started) return@Runnable
++            started = true
++            listener?.let { l -> runCatching { view.viewTreeObserver.removeOnDrawListener(l) } }
++            if (bubbleMode == BubbleMode.LISTENING) startSpeechRecognition()
+         }
++        // onDraw runs inside the draw pass; posting from it runs the start after that pass ends.
++        val drawListener = ViewTreeObserver.OnDrawListener { mainHandler.post(start) }
++        listener = drawListener
++        view.viewTreeObserver.addOnDrawListener(drawListener)
++        mainHandler.postDelayed(start, 250L) // never wait longer than this for the frame
 +    }
 +
 +    /** [cancel · waveform · finish] -> the waveform pill alone (processing), on the same frame. */
@@ -1398,7 +1435,10 @@ index 856d4d7..d7edd89 100644
 +        val width = applyRowFrame(0f, dp2px(PILL_WIDTH_DP))
 +        switchWindow(width, dp2px(PROCESSING_HEIGHT_DP))
 +    }
-+
+ 
+-        // 2. App launcher icon
+-        if (useLauncherIcon) {
+-            getLauncherIconBitmap(sizePx)?.let { return clipToCircle(it) }
 +    private fun finishListening() {
 +        if (bubbleMode != BubbleMode.LISTENING) return
 +        if (agentMode && agentSession) {
@@ -1407,13 +1447,15 @@ index 856d4d7..d7edd89 100644
 +            mainHandler.removeCallbacks(agentSentenceEnd)
 +            mainHandler.postDelayed(agentSentenceEnd, AGENT_SENTENCE_SILENCE_MS)
 +            return
-+        }
+         }
 +        val hadEnoughAudio = bytesStreamed >= MIN_STREAM_BYTES
 +        stopAudioCapture()
 +        bubbleMode = BubbleMode.PROCESSING
 +        waveformView?.setMode(WaveformView.Mode.THINKING)
 +        contractToPill()
-+
+ 
+-        // 3. Coloured circle fallback
+-        return buildColoredCircle(sizePx, bubbleColor)
 +        val socket = streamSocket
 +        if (!hadEnoughAudio) closePendingFile(delete = true)
 +        if (!hadEnoughAudio || socket == null) {
@@ -1429,29 +1471,18 @@ index 856d4d7..d7edd89 100644
 +        socket.send("""{"type":"stop"}""")
 +        // The result normally arrives in ~2 s. If it doesn't, send the recording another way instead of waiting.
 +        mainHandler.postDelayed(resultDeadline, RESULT_DEADLINE_MS)
-+    }
-+
+     }
+ 
 +    private val resultDeadline = Runnable { if (!streamResultReceived) { Log.w(debugTag, "no result in time"); closeStreamSocket(); uploadRecording() } }
 +
      /**
--     * Resolves the bubble icon following the three-tier priority:
--     *
--     * 1. **Developer base64** — if [iconBase64] is non-null and decodable, it is
--     *    scaled to [sizePx] × [sizePx] and clipped to a circle.
--     * 2. **Launcher icon** — if [useLauncherIcon] is true, the app's own launcher
--     *    icon (as returned by [android.content.pm.PackageManager.getApplicationIcon])
--     *    is scaled and clipped to a circle.
--     * 3. **Colour circle** — a simple filled circle in [bubbleColor] with a drop
--     *    shadow (always succeeds).
+-     * Retrieves the app's launcher icon as a [Bitmap] scaled to [sizePx].
+-     * Returns null on any failure so the caller can fall through gracefully.
 +     * The live connection ended before a result. While the user is still talking, recording simply carries on
 +     * (the copy is uploaded when they finish); after they finished, the copy is uploaded now. A refused login
 +     * (401) is shown as such, since an upload would be refused too.
       */
--    private fun resolveIcon(sizePx: Int): Bitmap {
--        // 1. Developer-supplied base64 image
--        iconBase64?.let { b64 ->
--            decodeBase64Bitmap(b64)?.let { raw ->
--                return clipToCircle(scaleBitmap(raw, sizePx))
+-    private fun getLauncherIconBitmap(sizePx: Int): Bitmap? {
 +    private fun streamLost(httpCode: Int?) {
 +        if (streamResultReceived) return
 +        if (httpCode == 401) { streamResultReceived = true; handleStreamFailure("Sign in required"); return }
@@ -1478,7 +1509,7 @@ index 856d4d7..d7edd89 100644
 +        streamHttpClient.newCall(request).enqueue(object : okhttp3.Callback {
 +            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
 +                mainHandler.post { handleStreamFailure("No connection", canRetry = true) }
-             }
++            }
 +            override fun onResponse(call: okhttp3.Call, response: Response) {
 +                val json = runCatching { JSONObject(response.body?.string().orEmpty()) }.getOrNull()
 +                if (!response.isSuccessful || json == null) {
@@ -1522,7 +1553,7 @@ index 856d4d7..d7edd89 100644
 +            pendingFile = null
 +            if (delete) { pendingPath?.delete(); pendingPath = null }
 +            else if (wasOpen) pendingPath?.let { fixWavHeader(it) }
-         }
++        }
 +    }
 +
 +    /** Writes the real RIFF and data sizes, so the saved recording plays back in the app. */
@@ -1616,10 +1647,7 @@ index 856d4d7..d7edd89 100644
 +        mainHandler.removeCallbacks(transientCollapse)
 +        mainHandler.postDelayed(transientCollapse, durationMs)
 +    }
- 
--        // 2. App launcher icon
--        if (useLauncherIcon) {
--            getLauncherIconBitmap(sizePx)?.let { return clipToCircle(it) }
++
 +    /** Keyboard closed: hide without tearing anything down (never mid-dictation). */
 +    fun conceal() {
 +        val view = bubbleView ?: return
@@ -1673,10 +1701,8 @@ index 856d4d7..d7edd89 100644
 +        if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) {
 +            showPillMessage("Sign in required")
 +            return
-         }
- 
--        // 3. Coloured circle fallback
--        return buildColoredCircle(sizePx, bubbleColor)
++        }
++
 +        // http(s):// -> ws(s):// — e.g. "https://api.example.com" -> "wss://api.example.com"
 +        val wsUrl = baseUrl.trimEnd('/').replaceFirst(Regex("^http"), "ws") +
 +            "/api/speech-stream?persona=" + Uri.encode(persona) + "&output=" + Uri.encode(currentOutput)
@@ -1714,13 +1740,8 @@ index 856d4d7..d7edd89 100644
 +        // were lost. OkHttp queues sends until the socket opens; the server buffers until ready.
 +        streamSocket?.let { beginAudioCapture(it) }
 +        Log.d(debugTag, "stream connecting: $wsUrl")
-     }
- 
--    /**
--     * Retrieves the app's launcher icon as a [Bitmap] scaled to [sizePx].
--     * Returns null on any failure so the caller can fall through gracefully.
--     */
--    private fun getLauncherIconBitmap(sizePx: Int): Bitmap? {
++    }
++
 +    /** Starts the raw-PCM capture loop and relays each buffer read straight to [webSocket]. */
 +    private fun beginAudioCapture(webSocket: WebSocket) {
 +        val minBufferSize = AudioRecord.getMinBufferSize(
@@ -2131,7 +2152,7 @@ index 856d4d7..d7edd89 100644
  
      private fun attachTouchListener() {
          var downParamsX = 0
-@@ -240,34 +1496,120 @@ class FloatingBubbleService : Service() {
+@@ -240,34 +1518,120 @@ class FloatingBubbleService : Service() {
          var downRawX    = 0f
          var downRawY    = 0f
          var isDragging  = false
@@ -2257,7 +2278,7 @@ index 856d4d7..d7edd89 100644
                      true
                  }
  
-@@ -276,50 +1618,187 @@ class FloatingBubbleService : Service() {
+@@ -276,50 +1640,187 @@ class FloatingBubbleService : Service() {
          }
      }
  
@@ -2471,7 +2492,7 @@ index 856d4d7..d7edd89 100644
      // -------------------------------------------------------------------------
      // Notification (required for foreground service)
      // -------------------------------------------------------------------------
-@@ -360,46 +1839,131 @@ class FloatingBubbleService : Service() {
+@@ -360,46 +1861,131 @@ class FloatingBubbleService : Service() {
      // Generic helpers
      // -------------------------------------------------------------------------
  
@@ -2531,47 +2552,39 @@ index 856d4d7..d7edd89 100644
 +        strokeCap = Paint.Cap.ROUND
 +        color = barColor
 +    }
++
++    /** Fixed bar heights (0..1) for the static idle-icon glyph. */
++    fun setStaticLevels(vararg values: Float) {
++        values.forEachIndexed { i, v ->
++            if (i < levels.size) { levels[i] = v; staticLevels[i] = v }
++        }
++        setMode(Mode.STATIC)
++    }
  
 -        // Drop shadow
 -        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 -            this.color = Color.argb(60, 0, 0, 0)
 -            maskFilter  = BlurMaskFilter(6f, BlurMaskFilter.Blur.NORMAL)
-+    /** Fixed bar heights (0..1) for the static idle-icon glyph. */
-+    fun setStaticLevels(vararg values: Float) {
-+        values.forEachIndexed { i, v ->
-+            if (i < levels.size) { levels[i] = v; staticLevels[i] = v }
-         }
--        canvas.drawCircle(cx, cy + 3f, radius, shadowPaint)
-+        setMode(Mode.STATIC)
-+    }
- 
--        // Fill
--        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
--            this.color = color
 +    fun setMode(next: Mode) {
 +        if (next == Mode.LIVE && mode != Mode.LIVE) {
 +            targetLoudness = 0f
 +            loudness = 0f
          }
--        canvas.drawCircle(cx, cy, radius, fillPaint)
+-        canvas.drawCircle(cx, cy + 3f, radius, shadowPaint)
 +        mode = next
 +        lastFrameNanos = 0L
 +        invalidate()
 +    }
- 
--        return bitmap
++
 +    /** Latest mic loudness (0..1); the bars ease toward it on the next frames. */
 +    fun pushAmplitude(amplitude: Float) {
 +        if (mode != Mode.LIVE) return
 +        targetLoudness = amplitude.coerceIn(0f, 1f)
-     }
++    }
  
--    private fun decodeBase64Bitmap(base64: String): Bitmap? {
--        return try {
--            val bytes = Base64.decode(base64, Base64.DEFAULT)
--            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
--        } catch (_: Exception) {
--            null
+-        // Fill
+-        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+-            this.color = color
 +    override fun onDraw(canvas: Canvas) {
 +        super.onDraw(canvas)
 +        val w = width.toFloat()
@@ -2592,16 +2605,18 @@ index 856d4d7..d7edd89 100644
 +            val cx = spacing * i + spacing / 2f
 +            canvas.drawLine(cx, h / 2f - barHeight / 2f, cx, h / 2f + barHeight / 2f, paint)
          }
-+
+-        canvas.drawCircle(cx, cy, radius, fillPaint)
+ 
+-        return bitmap
 +        if (animating && isAttachedToWindow) postInvalidateOnAnimation()
      }
  
--    private fun dp2px(dp: Int): Int =
--        TypedValue.applyDimension(
--            TypedValue.COMPLEX_UNIT_DIP,
--            dp.toFloat(),
--            resources.displayMetrics
--        ).roundToInt()
+-    private fun decodeBase64Bitmap(base64: String): Bitmap? {
+-        return try {
+-            val bytes = Base64.decode(base64, Base64.DEFAULT)
+-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+-        } catch (_: Exception) {
+-            null
 +    private fun advance() {
 +        val now = System.nanoTime()
 +        val dt = if (lastFrameNanos == 0L) 1f / 60f
@@ -2627,9 +2642,15 @@ index 856d4d7..d7edd89 100644
 +                Mode.STATIC -> staticLevels[i]
 +            }
 +            levels[i] += (goal - levels[i]) * barEase
-+        }
-+    }
-+
+         }
+     }
+ 
+-    private fun dp2px(dp: Int): Int =
+-        TypedValue.applyDimension(
+-            TypedValue.COMPLEX_UNIT_DIP,
+-            dp.toFloat(),
+-            resources.displayMetrics
+-        ).roundToInt()
 +    private fun settledOnStatic(): Boolean {
 +        for (i in 0 until barCount) if (abs(levels[i] - staticLevels[i]) > 0.005f) return false
 +        return true
