@@ -79,3 +79,20 @@ jobs:
           name: mutter-android-${{ github.sha }}${{ inputs.ui_test && '-uitest' || '' }}
           path: mobile/android/app/build/outputs/apk/**/*.apk
           retention-days: ${{ inputs.ui_test && 3 || 14 }}
+
+      # The agent bridge only takes commands from an app signed with the agent's own key. For a UI
+      # test, build Mutter Agent with the key this release APK was signed with (React Native's public
+      # debug key), so "Do it" can be checked end to end on an emulator. Never ship either APK.
+      - name: Mutter Agent APK with the same test key (UI test only)
+        if: ${{ inputs.ui_test }}
+        run: |
+          mkdir -p mobile/credentials
+          cp mobile/android/app/debug.keystore mobile/credentials/mutter-test.keystore
+          cd agent-android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.ui_test }}
+        with:
+          name: mutter-agent-${{ github.sha }}-uitest
+          path: agent-android/app/build/outputs/apk/debug/*.apk
+          retention-days: 3
