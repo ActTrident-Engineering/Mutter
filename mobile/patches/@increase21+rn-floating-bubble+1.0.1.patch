@@ -561,7 +561,7 @@ index 39c15a4..a2a47df 100644
      private fun isBubbleServiceRunning(): Boolean {
          val manager = reactContext.getSystemService(Context.ACTIVITY_SERVICE)
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
-index 856d4d7..ecb1ea4 100644
+index 856d4d7..47ebecb 100644
 --- a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
 @@ -1,51 +1,88 @@
@@ -645,7 +645,7 @@ index 856d4d7..ecb1ea4 100644
 + *   - Tap to open the listening control at once (no morph), ✓ to finish, ✕ to cancel
 + *
 + * Like Wispr Flow's bubble, every state change is instant: the window is resized once and
-+ * the new shape is shown on the same frame, with at most a ~90 ms fade on the GPU. The
++ * the new shape is shown on the very next frame (no morph or fade). The
 + * service stays alive while the keyboard comes and goes; the bubble is only hidden and
 + * shown again, so it appears the moment a text field is focused.
   *
@@ -664,7 +664,7 @@ index 856d4d7..ecb1ea4 100644
      // -------------------------------------------------------------------------
      // Companion / constants
      // -------------------------------------------------------------------------
-@@ -56,11 +93,232 @@ class FloatingBubbleService : Service() {
+@@ -56,11 +93,231 @@ class FloatingBubbleService : Service() {
          const val EXTRA_ICON              = "icon"
          const val EXTRA_INITIAL_X         = "initialX"
          const val EXTRA_INITIAL_Y         = "initialY"
@@ -745,9 +745,8 @@ index 856d4d7..ecb1ea4 100644
 +        private const val PROCESSING_WIDTH_DP = PILL_WIDTH_DP
 +        private const val PROCESSING_HEIGHT_DP = CIRCLE_SIZE_DP
 +
-+        // Motion: shapes switch on the same frame (no width morphs); only a short GPU fade/scale
-+        // softens the change. The edge snap is a quick glide, not a slow slide.
-+        private const val POP_MS = 90L
++        // Motion: shapes switch on the same frame (no morphs, no fades), like Wispr Flow.
++        // Only the edge snap after a drag moves, as a quick glide.
 +        private const val SNAP_MS = 160L
 +        private const val LABEL_FADE_MS = 120L
 +        /** While hidden (keyboard closed) the service stays alive this long, so the next text field shows it at once. */
@@ -897,7 +896,7 @@ index 856d4d7..ecb1ea4 100644
      }
  
      // -------------------------------------------------------------------------
-@@ -68,15 +326,64 @@ class FloatingBubbleService : Service() {
+@@ -68,15 +325,64 @@ class FloatingBubbleService : Service() {
      // -------------------------------------------------------------------------
  
      private var windowManager: WindowManager?       = null
@@ -964,7 +963,7 @@ index 856d4d7..ecb1ea4 100644
  
      // -------------------------------------------------------------------------
      // Service lifecycle
-@@ -86,28 +393,56 @@ class FloatingBubbleService : Service() {
+@@ -86,28 +392,56 @@ class FloatingBubbleService : Service() {
  
      override fun onCreate() {
          super.onCreate()
@@ -1024,7 +1023,7 @@ index 856d4d7..ecb1ea4 100644
          removeBubble()
      }
  
-@@ -118,13 +453,108 @@ class FloatingBubbleService : Service() {
+@@ -118,13 +452,108 @@ class FloatingBubbleService : Service() {
      private fun setupBubble() {
          windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
  
@@ -1138,7 +1137,7 @@ index 856d4d7..ecb1ea4 100644
  
          val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
              WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-@@ -132,107 +562,947 @@ class FloatingBubbleService : Service() {
+@@ -132,107 +561,933 @@ class FloatingBubbleService : Service() {
              @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
  
          params = WindowManager.LayoutParams(
@@ -1384,8 +1383,9 @@ index 856d4d7..ecb1ea4 100644
 +        val width = applyRowFrame(1f, dp2px(PILL_WIDTH_DP))
 +        row.visibility = View.VISIBLE
 +        switchWindow(width, dp2px(LISTENING_HEIGHT_DP))
-+        popIn(row, width)
-+        startSpeechRecognition()
++        // The microphone (audio setup, foreground-type switch) starts right after this frame is
++        // drawn, so its setup never delays the bubble opening. One frame is ~16 ms of audio.
++        mainHandler.post { if (bubbleMode == BubbleMode.LISTENING) startSpeechRecognition() }
 +    }
 +
 +    /** [cancel · waveform · finish] -> the waveform pill alone (processing), on the same frame. */
@@ -1578,9 +1578,8 @@ index 856d4d7..ecb1ea4 100644
 +        closeStreamSocket()
 +        bubbleMode = BubbleMode.PROCESSING
 +        waveformView?.setMode(WaveformView.Mode.STATIC)
-+        setLabel("Cancelled")
-+        contractToPill()
-+        mainHandler.postDelayed({ collapseAfterProcessing() }, 300L)
++        // ✕ folds the bubble straight away (Wispr: "folds instantly").
++        collapseAfterProcessing()
 +    }
 +
 +    /** Waveform pill -> idle squircle, on the same frame ("folds instantly"). */
@@ -1598,7 +1597,6 @@ index 856d4d7..ecb1ea4 100644
 +        idle.visibility = View.VISIBLE
 +        switchWindow(idleSize, idleSize)
 +        setIdleAppearance(idleSize)
-+        popIn(idle, idleSize)
 +        // The keyboard may have closed while we were busy: let the watcher hide the bubble now if so.
 +        MutterTextInputAccessibilityService.requestSync()
 +    }
@@ -1643,9 +1641,8 @@ index 856d4d7..ecb1ea4 100644
 +        params?.let { it.flags = it.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv() }
 +        safeUpdateLayout()
 +        view.animate().cancel()
++        view.alpha = bubbleOpacity
 +        view.visibility = View.VISIBLE
-+        view.alpha = 0f
-+        view.animate().alpha(bubbleOpacity).setDuration(POP_MS).setInterpolator(emphasized).start()
 +        if (bubbleMode == BubbleMode.IDLE) scheduleIdleTimeout()
 +    }
 +
@@ -2038,8 +2035,8 @@ index 856d4d7..ecb1ea4 100644
 +                            setPackage(packageName)
 +                            putExtra(MutterTextInputAccessibilityService.EXTRA_TRANSLATION, translated)
 +                        })
-+                        setLabel("Done")
-+                        mainHandler.postDelayed({ collapseAfterProcessing() }, 450L)
++                        // The text landing in the field is the feedback; fold at once.
++                        collapseAfterProcessing()
 +                    } else {
 +                        setLabel("No translation")
 +                        mainHandler.postDelayed({ collapseAfterProcessing() }, 1800L)
@@ -2093,6 +2090,8 @@ index 856d4d7..ecb1ea4 100644
 -            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
 -        }
 -        canvas.drawBitmap(src, 0f, 0f, imagePaint)
+-
+-        return output
 +    /** Tap on a failed dictation: send the saved recording again, the same way as the upload fallback. */
 +    private fun retryDictation() {
 +        retryable = false
@@ -2101,9 +2100,11 @@ index 856d4d7..ecb1ea4 100644
 +        setLabel("Retrying…")
 +        streamResultReceived = false
 +        uploadRecording()
-+    }
+     }
  
--        return output
+-    /** Scales [src] to exactly [targetPx] × [targetPx]. */
+-    private fun scaleBitmap(src: Bitmap, targetPx: Int): Bitmap =
+-        Bitmap.createScaledBitmap(src, targetPx, targetPx, true)
 +    /**
 +     * Sizes the overlay window to the new shape in one step: the docked edge stays pinned and the
 +     * vertical centre stays put. One window update per state change, never one per frame.
@@ -2119,21 +2120,6 @@ index 856d4d7..ecb1ea4 100644
 +        layout.x = if (anchoredToLeft) 0 else (screenWidth - width).coerceAtLeast(0)
 +        layout.y = (centerY - height / 2).coerceIn(0, (screenHeight - height).coerceAtLeast(0))
 +        safeUpdateLayout()
-     }
- 
--    /** Scales [src] to exactly [targetPx] × [targetPx]. */
--    private fun scaleBitmap(src: Bitmap, targetPx: Int): Bitmap =
--        Bitmap.createScaledBitmap(src, targetPx, targetPx, true)
-+    /** A ~90 ms settle from the docked edge on the GPU (no layout), so the switch reads as instant but not as a glitch. */
-+    private fun popIn(view: View, width: Int) {
-+        view.animate().cancel()
-+        view.pivotX = if (anchoredToLeft) 0f else width.toFloat()
-+        view.pivotY = dp2px(CIRCLE_SIZE_DP) / 2f
-+        view.scaleX = 0.94f
-+        view.scaleY = 0.94f
-+        view.alpha = 0.6f
-+        view.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(POP_MS)
-+            .setInterpolator(emphasized).withLayer().start()
 +    }
  
 -    // -------------------------------------------------------------------------
@@ -2144,7 +2130,7 @@ index 856d4d7..ecb1ea4 100644
  
      private fun attachTouchListener() {
          var downParamsX = 0
-@@ -240,34 +1510,120 @@ class FloatingBubbleService : Service() {
+@@ -240,34 +1495,120 @@ class FloatingBubbleService : Service() {
          var downRawX    = 0f
          var downRawY    = 0f
          var isDragging  = false
@@ -2270,7 +2256,7 @@ index 856d4d7..ecb1ea4 100644
                      true
                  }
  
-@@ -276,22 +1632,157 @@ class FloatingBubbleService : Service() {
+@@ -276,22 +1617,157 @@ class FloatingBubbleService : Service() {
          }
      }
  
@@ -2438,7 +2424,7 @@ index 856d4d7..ecb1ea4 100644
                  safeUpdateLayout()
              }
              start()
-@@ -304,22 +1795,6 @@ class FloatingBubbleService : Service() {
+@@ -304,22 +1780,6 @@ class FloatingBubbleService : Service() {
          } catch (_: Exception) { /* view already removed */ }
      }
  
@@ -2461,7 +2447,7 @@ index 856d4d7..ecb1ea4 100644
      // -------------------------------------------------------------------------
      // Notification (required for foreground service)
      // -------------------------------------------------------------------------
-@@ -360,46 +1835,131 @@ class FloatingBubbleService : Service() {
+@@ -360,46 +1820,131 @@ class FloatingBubbleService : Service() {
      // Generic helpers
      // -------------------------------------------------------------------------
  
