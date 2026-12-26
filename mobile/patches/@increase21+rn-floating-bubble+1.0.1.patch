@@ -300,6 +300,27 @@ index 0000000..106ee1c
 +        }
 +    }
 +}
+diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/BubbleTiming.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/BubbleTiming.kt
+new file mode 100644
+index 0000000..d47eeeb
+--- /dev/null
++++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/BubbleTiming.kt
+@@ -0,0 +1,15 @@
++package com.rnfloatingbubble
++
++import android.os.SystemClock
++import android.util.Log
++
++/**
++ * Timing log for the bubble's show/hide path, off by default. Turn it on with
++ * `adb shell setprop log.tag.MutterTiming DEBUG` (and back off with `INFO`).
++ */
++internal object BubbleTiming {
++    private const val TAG = "MutterTiming"
++    fun log(message: () -> String) {
++        if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "t=${SystemClock.uptimeMillis()} ${message()}")
++    }
++}
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleModule.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleModule.kt
 index 39c15a4..a2a47df 100644
 --- a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleModule.kt
@@ -561,7 +582,7 @@ index 39c15a4..a2a47df 100644
      private fun isBubbleServiceRunning(): Boolean {
          val manager = reactContext.getSystemService(Context.ACTIVITY_SERVICE)
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
-index 856d4d7..683d5a6 100644
+index 856d4d7..30cc275 100644
 --- a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
 @@ -1,51 +1,90 @@
@@ -1146,7 +1167,7 @@ index 856d4d7..683d5a6 100644
  
          val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
              WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-@@ -132,107 +570,979 @@ class FloatingBubbleService : Service() {
+@@ -132,107 +570,988 @@ class FloatingBubbleService : Service() {
              @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
  
          params = WindowManager.LayoutParams(
@@ -1679,12 +1700,16 @@ index 856d4d7..683d5a6 100644
 -        val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
 -        val canvas = Canvas(output)
 +    private var lastImeVisible: Boolean? = null
-+
+ 
+-        // Draw a solid white circle as a mask
+-        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+-        canvas.drawCircle(size / 2f, size / 2f, size / 2f, maskPaint)
 +    private fun watchKeyboardThroughInsets() {
 +        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
 +        bubbleView?.setOnApplyWindowInsetsListener { view, insets ->
 +            val imeVisible = insets.isVisible(WindowInsets.Type.ime())
 +            val wasVisible = lastImeVisible
++            BubbleTiming.log { "insets ime=$imeVisible (was $wasVisible) concealed=$concealed" }
 +            lastImeVisible = imeVisible
 +            if (wasVisible == true && !imeVisible && !concealed && bubbleMode == BubbleMode.IDLE) {
 +                hideForTextInput(this)
@@ -1692,15 +1717,13 @@ index 856d4d7..683d5a6 100644
 +            view.onApplyWindowInsets(insets)
 +        }
 +    }
- 
--        // Draw a solid white circle as a mask
--        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
--        canvas.drawCircle(size / 2f, size / 2f, size / 2f, maskPaint)
++
 +    /** Keyboard closed: hide without tearing anything down (never mid-dictation). */
 +    fun conceal() {
 +        val view = bubbleView ?: return
 +        if (concealed || bubbleMode != BubbleMode.IDLE) return
 +        concealed = true
++        BubbleTiming.log { "conceal" }
 +        lastImeVisible = null // a hidden window gets no insets; start fresh when shown again
 +        snapAnimator?.cancel()
 +        hidePauseTarget()
@@ -1712,13 +1735,23 @@ index 856d4d7..683d5a6 100644
 +        mainHandler.removeCallbacks(stopWhileConcealed)
 +        mainHandler.postDelayed(stopWhileConcealed, CONCEALED_STOP_MS)
 +    }
-+
+ 
+-        // Draw the source bitmap restricted to the circle
+-        val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+-            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
 +    /** Keyboard open again: show the same bubble on this frame. */
 +    fun reveal() {
 +        mainHandler.removeCallbacks(stopWhileConcealed)
 +        val view = bubbleView ?: return
 +        if (!concealed) return
 +        concealed = false
++        BubbleTiming.log { "reveal" }
++        view.viewTreeObserver.addOnDrawListener(object : ViewTreeObserver.OnDrawListener {
++            override fun onDraw() {
++                BubbleTiming.log { "reveal drawn" }
++                mainHandler.post { runCatching { view.viewTreeObserver.removeOnDrawListener(this) } }
++            }
++        })
 +        lastImeVisible = null
 +        params?.let { it.flags = it.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv() }
 +        safeUpdateLayout()
@@ -1735,10 +1768,7 @@ index 856d4d7..683d5a6 100644
 +            showPillMessage("Tap to finish")
 +            return
 +        }
- 
--        // Draw the source bitmap restricted to the circle
--        val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
--            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
++
 +        if (!promoteToMicrophoneForeground()) {
 +            showPillMessage("Mic unavailable")
 +            return
@@ -2183,7 +2213,7 @@ index 856d4d7..683d5a6 100644
  
      private fun attachTouchListener() {
          var downParamsX = 0
-@@ -240,34 +1550,120 @@ class FloatingBubbleService : Service() {
+@@ -240,34 +1559,120 @@ class FloatingBubbleService : Service() {
          var downRawX    = 0f
          var downRawY    = 0f
          var isDragging  = false
@@ -2309,7 +2339,7 @@ index 856d4d7..683d5a6 100644
                      true
                  }
  
-@@ -276,50 +1672,187 @@ class FloatingBubbleService : Service() {
+@@ -276,50 +1681,187 @@ class FloatingBubbleService : Service() {
          }
      }
  
@@ -2523,7 +2553,7 @@ index 856d4d7..683d5a6 100644
      // -------------------------------------------------------------------------
      // Notification (required for foreground service)
      // -------------------------------------------------------------------------
-@@ -360,46 +1893,131 @@ class FloatingBubbleService : Service() {
+@@ -360,46 +1902,131 @@ class FloatingBubbleService : Service() {
      // Generic helpers
      // -------------------------------------------------------------------------
  
@@ -2689,10 +2719,10 @@ index 856d4d7..683d5a6 100644
  }
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt
 new file mode 100644
-index 0000000..8d99771
+index 0000000..8ee96b5
 --- /dev/null
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt
-@@ -0,0 +1,233 @@
+@@ -0,0 +1,236 @@
 +package com.rnfloatingbubble
 +
 +import android.accessibilityservice.AccessibilityService
@@ -2851,6 +2881,7 @@ index 0000000..8d99771
 +    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
 +        if (event == null) return
 +
++        BubbleTiming.log { "a11y event ${AccessibilityEvent.eventTypeToString(event.eventType)} ${event.packageName}/${event.className} eventTime=${event.eventTime}" }
 +        when (event.eventType) {
 +            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
 +                if (isKeyboardShowing(event)) keyboardShownAt = SystemClock.uptimeMillis()
@@ -2902,6 +2933,7 @@ index 0000000..8d99771
 +        mainHandler.removeCallbacks(hideBubble)
 +        if (!keyboardUp) {
 +            // Keyboard gone: leave with it. (The bubble's window usually sees it even earlier.)
++            BubbleTiming.log { "sync: keyboard down -> hide" }
 +            FloatingBubbleService.hideForTextInput(this)
 +            return
 +        }
@@ -2913,6 +2945,7 @@ index 0000000..8d99771
 +            node.recycle()
 +            result
 +        } == true
++        BubbleTiming.log { "sync: keyboardUp announced=$announced editable=$editable" }
 +        if (editable) {
 +            FloatingBubbleService.showForTextInput(this)
 +        } else {
