@@ -2658,10 +2658,10 @@ index 856d4d7..aacd312 100644
  }
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt
 new file mode 100644
-index 0000000..5fba51e
+index 0000000..81b14d0
 --- /dev/null
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,198 @@
 +package com.rnfloatingbubble
 +
 +import android.accessibilityservice.AccessibilityService
@@ -2840,18 +2840,23 @@ index 0000000..5fba51e
 +    private val hideBubble = Runnable { FloatingBubbleService.hideForTextInput(this) }
 +
 +    private fun syncFocusedInput() {
-+        val focusedNode = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
++        // Keyboard first: when it is closed (most events) that one lookup settles it.
++        val keyboardUp = windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
 +        // Many apps keep a field focused after the keyboard closes (chat boxes, search
 +        // bars), so "focused + editable" alone left the bubble up while just reading.
-+        val typing = focusedNode?.isEditable == true &&
-+                windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-+        focusedNode?.recycle()
++        // findFocus() on the service searches every window in one call (no root lookup first).
++        val typing = keyboardUp && findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { node ->
++            val editable = node.isEditable
++            node.recycle()
++            editable
++        } == true
 +        mainHandler.removeCallbacks(hideBubble)
 +        if (typing) {
 +            FloatingBubbleService.showForTextInput(this)
 +        } else {
-+            // The keyboard drops for a moment when switching fields/apps; don't flicker.
-+            mainHandler.postDelayed(hideBubble, 300L)
++            // The keyboard drops for a moment when switching fields/apps; don't flicker, but
++            // keep it short so the bubble leaves with the keyboard (Wispr hides it with it).
++            mainHandler.postDelayed(hideBubble, 150L)
 +        }
 +    }
 +}
