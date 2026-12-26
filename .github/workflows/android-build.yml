@@ -14,6 +14,10 @@ on:
         description: "UI-test release APK (starts signed in as a fake user; never ship)"
         type: boolean
         default: false
+      api_base_url:
+        description: "UI test only: server the APK talks to, e.g. http://10.0.2.2:3000 for a test server on the emulator's computer"
+        type: string
+        default: ""
   push:
     branches: ["redesign/**"]
     paths: ["mobile/**", ".github/workflows/android-build.yml"]
@@ -27,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
-      EXPO_PUBLIC_API_BASE_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL || 'https://mutter-api.pranshukr006.workers.dev' }}
+      EXPO_PUBLIC_API_BASE_URL: ${{ (inputs.ui_test && inputs.api_base_url) || vars.EXPO_PUBLIC_API_BASE_URL || 'https://mutter-api.pranshukr006.workers.dev' }}
       EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
       EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
       EXPO_PUBLIC_DEV_BYPASS: ${{ inputs.ui_test && '1' || '' }}
@@ -54,6 +58,12 @@ jobs:
       - name: Generate the Android project
         working-directory: mobile
         run: npx expo prebuild --platform android --no-install
+
+      # Release builds refuse plain http://; a UI-test APK pointed at a local test server needs it.
+      - name: Allow plain HTTP (UI test against a local server only)
+        if: ${{ inputs.ui_test && startsWith(inputs.api_base_url, 'http://') }}
+        working-directory: mobile/android
+        run: sed -i 's/<application /<application android:usesCleartextTraffic="true" /' app/src/main/AndroidManifest.xml
 
       - name: Debug APK (x86_64 emulator)
         if: ${{ !inputs.ui_test }}
