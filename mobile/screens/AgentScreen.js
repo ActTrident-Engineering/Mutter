@@ -130,7 +130,7 @@ export default function AgentScreen({ navigation }) {
         />
         <Row
           title="Offer “Do it” after dictating"
-          subtitle="For 5 seconds after your words land in a text box, tap Do it beside the bubble to have the agent do them instead."
+          subtitle="For 5 s after a dictation, tap Do it beside the bubble and the agent does it."
           right={<Toggle value={offer} onChange={toggleOffer} />}
         />
       </ListBlock>
