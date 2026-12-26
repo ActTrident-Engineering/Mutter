@@ -582,10 +582,10 @@ index 39c15a4..a2a47df 100644
      private fun isBubbleServiceRunning(): Boolean {
          val manager = reactContext.getSystemService(Context.ACTIVITY_SERVICE)
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
-index 856d4d7..30cc275 100644
+index 856d4d7..21cca6e 100644
 --- a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/FloatingBubbleService.kt
-@@ -1,51 +1,90 @@
+@@ -1,51 +1,89 @@
  package com.rnfloatingbubble
  
 +import android.Manifest
@@ -629,7 +629,6 @@ index 856d4d7..30cc275 100644
  import android.view.View
 +import android.view.ViewTreeObserver
 +import android.view.ViewGroup
-+import android.view.WindowInsets
  import android.view.WindowManager
  import android.view.animation.OvershootInterpolator
 +import android.view.animation.PathInterpolator
@@ -687,7 +686,7 @@ index 856d4d7..30cc275 100644
      // -------------------------------------------------------------------------
      // Companion / constants
      // -------------------------------------------------------------------------
-@@ -56,11 +95,236 @@ class FloatingBubbleService : Service() {
+@@ -56,11 +94,236 @@ class FloatingBubbleService : Service() {
          const val EXTRA_ICON              = "icon"
          const val EXTRA_INITIAL_X         = "initialX"
          const val EXTRA_INITIAL_Y         = "initialY"
@@ -924,7 +923,7 @@ index 856d4d7..30cc275 100644
      }
  
      // -------------------------------------------------------------------------
-@@ -68,15 +332,64 @@ class FloatingBubbleService : Service() {
+@@ -68,15 +331,64 @@ class FloatingBubbleService : Service() {
      // -------------------------------------------------------------------------
  
      private var windowManager: WindowManager?       = null
@@ -991,7 +990,7 @@ index 856d4d7..30cc275 100644
  
      // -------------------------------------------------------------------------
      // Service lifecycle
-@@ -86,28 +399,57 @@ class FloatingBubbleService : Service() {
+@@ -86,28 +398,57 @@ class FloatingBubbleService : Service() {
  
      override fun onCreate() {
          super.onCreate()
@@ -1010,17 +1009,17 @@ index 856d4d7..30cc275 100644
              initialX        = it.getIntExtra(EXTRA_INITIAL_X,         0)
              initialY        = it.getIntExtra(EXTRA_INITIAL_Y,         100)
 +            bubbleOpacity   = it.getDoubleExtra(EXTRA_OPACITY,        1.0).toFloat().coerceIn(0.25f, 1f)
-+        }
-+
+         }
+ 
+-        // Must call startForeground before doing UI work on API 26+
+-        startForeground(NOTIFICATION_ID, buildNotification())
 +        if (bubbleView != null) {
 +            // Asked to show again (or a new opacity): apply it to the bubble that's already there.
 +            if (!concealed) bubbleView?.alpha = bubbleOpacity
 +            reveal()
 +            return START_STICKY
-         }
- 
--        // Must call startForeground before doing UI work on API 26+
--        startForeground(NOTIFICATION_ID, buildNotification())
++        }
++
 +        // The idle bubble is an overlay service. It must not claim the
 +        // microphone foreground-service type until the user starts dictation.
 +        try {
@@ -1052,7 +1051,7 @@ index 856d4d7..30cc275 100644
          removeBubble()
      }
  
-@@ -118,13 +460,109 @@ class FloatingBubbleService : Service() {
+@@ -118,13 +459,108 @@ class FloatingBubbleService : Service() {
      private fun setupBubble() {
          windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
  
@@ -1070,10 +1069,8 @@ index 856d4d7..30cc275 100644
 +            alpha = bubbleOpacity
 +            isSoundEffectsEnabled = false
 +            isHapticFeedbackEnabled = false
-         }
-+        watchKeyboardThroughInsets()
- 
--        bubbleView!!.setImageBitmap(resolveIcon(sizePx))
++        }
++
 +        // --- Idle: squircle with a static waveform-bars glyph ---
 +        idleWaveform = WaveformView(this, barCount = 5, barColor = Color.parseColor(COLOR_INK)).apply {
 +            setStaticLevels(0.45f, 0.75f, 1.0f, 0.7f, 0.4f)
@@ -1149,8 +1146,9 @@ index 856d4d7..30cc275 100644
 +            background = circleBackground(COLOR_INK)
 +            elevation = 2f
 +            addView(finishGlyph, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-+        }
-+
+         }
+ 
+-        bubbleView!!.setImageBitmap(resolveIcon(sizePx))
 +        activeRow = LinearLayout(this).apply {
 +            orientation = LinearLayout.HORIZONTAL
 +            gravity = Gravity.CENTER_VERTICAL
@@ -1167,7 +1165,7 @@ index 856d4d7..30cc275 100644
  
          val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
              WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-@@ -132,107 +570,988 @@ class FloatingBubbleService : Service() {
+@@ -132,107 +568,963 @@ class FloatingBubbleService : Service() {
              @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
  
          params = WindowManager.LayoutParams(
@@ -1512,15 +1510,6 @@ index 856d4d7..30cc275 100644
 +     * (401) is shown as such, since an upload would be refused too.
       */
 -    private fun getLauncherIconBitmap(sizePx: Int): Bitmap? {
--        return try {
--            val drawable = packageManager.getApplicationIcon(packageName)
--            val bitmap   = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
--            val canvas   = Canvas(bitmap)
--            drawable.setBounds(0, 0, sizePx, sizePx)
--            drawable.draw(canvas)
--            bitmap
--        } catch (_: Exception) {
--            null
 +    private fun streamLost(httpCode: Int?) {
 +        if (streamResultReceived) return
 +        if (httpCode == 401) { streamResultReceived = true; handleStreamFailure("Sign in required"); return }
@@ -1591,9 +1580,9 @@ index 856d4d7..30cc275 100644
 +            pendingFile = null
 +            if (delete) { pendingPath?.delete(); pendingPath = null }
 +            else if (wasOpen) pendingPath?.let { fixWavHeader(it) }
-         }
-     }
- 
++        }
++    }
++
 +    /** Writes the real RIFF and data sizes, so the saved recording plays back in the app. */
 +    private fun fixWavHeader(file: java.io.File) {
 +        runCatching {
@@ -1686,45 +1675,12 @@ index 856d4d7..30cc275 100644
 +        mainHandler.postDelayed(transientCollapse, durationMs)
 +    }
 +
-     /**
--     * Clips [src] to a circle using a Porter-Duff DST_IN mask so the result
--     * has a transparent background outside the circle boundary.
-+     * Keyboard closing, seen from the bubble's own window: Android sends the keyboard's
-+     * visibility to every window below it the moment the keyboard starts to hide, while the
-+     * accessibility window list only drops it once the slide-out has finished (~250 ms later).
-+     * So the bubble leaves together with the keyboard. Only a visible -> hidden change seen while
-+     * the bubble is showing counts; the accessibility watcher stays the fallback.
-      */
--    private fun clipToCircle(src: Bitmap): Bitmap {
--        val size   = minOf(src.width, src.height)
--        val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
--        val canvas = Canvas(output)
-+    private var lastImeVisible: Boolean? = null
- 
--        // Draw a solid white circle as a mask
--        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
--        canvas.drawCircle(size / 2f, size / 2f, size / 2f, maskPaint)
-+    private fun watchKeyboardThroughInsets() {
-+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-+        bubbleView?.setOnApplyWindowInsetsListener { view, insets ->
-+            val imeVisible = insets.isVisible(WindowInsets.Type.ime())
-+            val wasVisible = lastImeVisible
-+            BubbleTiming.log { "insets ime=$imeVisible (was $wasVisible) concealed=$concealed" }
-+            lastImeVisible = imeVisible
-+            if (wasVisible == true && !imeVisible && !concealed && bubbleMode == BubbleMode.IDLE) {
-+                hideForTextInput(this)
-+            }
-+            view.onApplyWindowInsets(insets)
-+        }
-+    }
-+
 +    /** Keyboard closed: hide without tearing anything down (never mid-dictation). */
 +    fun conceal() {
 +        val view = bubbleView ?: return
 +        if (concealed || bubbleMode != BubbleMode.IDLE) return
 +        concealed = true
 +        BubbleTiming.log { "conceal" }
-+        lastImeVisible = null // a hidden window gets no insets; start fresh when shown again
 +        snapAnimator?.cancel()
 +        hidePauseTarget()
 +        view.animate().cancel()
@@ -1735,10 +1691,7 @@ index 856d4d7..30cc275 100644
 +        mainHandler.removeCallbacks(stopWhileConcealed)
 +        mainHandler.postDelayed(stopWhileConcealed, CONCEALED_STOP_MS)
 +    }
- 
--        // Draw the source bitmap restricted to the circle
--        val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
--            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
++
 +    /** Keyboard open again: show the same bubble on this frame. */
 +    fun reveal() {
 +        mainHandler.removeCallbacks(stopWhileConcealed)
@@ -1752,7 +1705,6 @@ index 856d4d7..30cc275 100644
 +                mainHandler.post { runCatching { view.viewTreeObserver.removeOnDrawListener(this) } }
 +            }
 +        })
-+        lastImeVisible = null
 +        params?.let { it.flags = it.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv() }
 +        safeUpdateLayout()
 +        view.animate().cancel()
@@ -1772,8 +1724,7 @@ index 856d4d7..30cc275 100644
 +        if (!promoteToMicrophoneForeground()) {
 +            showPillMessage("Mic unavailable")
 +            return
-         }
--        canvas.drawBitmap(src, 0f, 0f, imagePaint)
++        }
 +        if (agentMode) { startAgentRecognition(); return }
 +
 +        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -1795,8 +1746,7 @@ index 856d4d7..30cc275 100644
 +            .url(wsUrl)
 +            .addHeader("Authorization", "Bearer $token")
 +            .build()
- 
--        return output
++
 +        streamResultReceived = false
 +        bytesStreamed = 0L
 +        // A copy of the recording, so a dropped connection never loses the dictation (see uploadRecording).
@@ -1825,11 +1775,8 @@ index 856d4d7..30cc275 100644
 +        // were lost. OkHttp queues sends until the socket opens; the server buffers until ready.
 +        streamSocket?.let { beginAudioCapture(it) }
 +        Log.d(debugTag, "stream connecting: $wsUrl")
-     }
- 
--    /** Scales [src] to exactly [targetPx] × [targetPx]. */
--    private fun scaleBitmap(src: Bitmap, targetPx: Int): Bitmap =
--        Bitmap.createScaledBitmap(src, targetPx, targetPx, true)
++    }
++
 +    /** Starts the raw-PCM capture loop and relays each buffer read straight to [webSocket]. */
 +    private fun beginAudioCapture(webSocket: WebSocket) {
 +        val minBufferSize = AudioRecord.getMinBufferSize(
@@ -1843,10 +1790,7 @@ index 856d4d7..30cc275 100644
 +            return
 +        }
 +        val bufferSize = minBufferSize * 2
- 
--    // -------------------------------------------------------------------------
--    // Touch handling
--    // -------------------------------------------------------------------------
++
 +        val record = try {
 +            AudioRecord(
 +                android.media.MediaRecorder.AudioSource.MIC,
@@ -2098,7 +2042,15 @@ index 856d4d7..30cc275 100644
 +    private fun promoteToMicrophoneForeground(): Boolean {
 +        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true
 +
-+        return try {
+         return try {
+-            val drawable = packageManager.getApplicationIcon(packageName)
+-            val bitmap   = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+-            val canvas   = Canvas(bitmap)
+-            drawable.setBounds(0, 0, sizePx, sizePx)
+-            drawable.draw(canvas)
+-            bitmap
+-        } catch (_: Exception) {
+-            null
 +            val foregroundServiceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
 +                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
 +                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
@@ -2157,13 +2109,23 @@ index 856d4d7..30cc275 100644
 +                val canRetry = json.optString("code") != "LIMIT_EXCEEDED"
 +                mainHandler.post { handleStreamFailure(message, canRetry) }
 +            }
-+        }
-+    }
-+
-+    /**
+         }
+     }
+ 
+     /**
+-     * Clips [src] to a circle using a Porter-Duff DST_IN mask so the result
+-     * has a transparent background outside the circle boundary.
 +     * Shows a failed dictation. With [canRetry] (and a recording worth sending) the pill stays up a little
 +     * longer as "… · tap to retry", and a tap sends the same recording again (see retryDictation).
-+     */
+      */
+-    private fun clipToCircle(src: Bitmap): Bitmap {
+-        val size   = minOf(src.width, src.height)
+-        val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+-        val canvas = Canvas(output)
+-
+-        // Draw a solid white circle as a mask
+-        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+-        canvas.drawCircle(size / 2f, size / 2f, size / 2f, maskPaint)
 +    private fun handleStreamFailure(message: String, canRetry: Boolean = false) {
 +        stopAudioCapture() // the mic now starts before the connect, so a failed connect must release it
 +        closePendingFile(delete = false) // keeps the path: a later pill retry still records its result
@@ -2176,11 +2138,17 @@ index 856d4d7..30cc275 100644
 +        mainHandler.postDelayed(collapseAfterFailure, if (retryable) RETRY_OFFER_MS else 2200L)
 +        streamSocket = null
 +    }
-+
+ 
+-        // Draw the source bitmap restricted to the circle
+-        val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+-            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+-        }
+-        canvas.drawBitmap(src, 0f, 0f, imagePaint)
 +    /** True while a failed dictation's recording can be sent again by tapping the pill. */
 +    private var retryable = false
 +    private val collapseAfterFailure = Runnable { retryable = false; collapseAfterProcessing() }
-+
+ 
+-        return output
 +    /** Tap on a failed dictation: send the saved recording again, the same way as the upload fallback. */
 +    private fun retryDictation() {
 +        retryable = false
@@ -2189,8 +2157,11 @@ index 856d4d7..30cc275 100644
 +        setLabel("Retrying…")
 +        streamResultReceived = false
 +        uploadRecording()
-+    }
-+
+     }
+ 
+-    /** Scales [src] to exactly [targetPx] × [targetPx]. */
+-    private fun scaleBitmap(src: Bitmap, targetPx: Int): Bitmap =
+-        Bitmap.createScaledBitmap(src, targetPx, targetPx, true)
 +    /**
 +     * Sizes the overlay window to the new shape in one step: the docked edge stays pinned and the
 +     * vertical centre stays put. One window update per state change, never one per frame.
@@ -2207,13 +2178,16 @@ index 856d4d7..30cc275 100644
 +        layout.y = (centerY - height / 2).coerceIn(0, (screenHeight - height).coerceAtLeast(0))
 +        safeUpdateLayout()
 +    }
-+
+ 
+-    // -------------------------------------------------------------------------
+-    // Touch handling
+-    // -------------------------------------------------------------------------
 +    private fun lerp(start: Int, end: Int, progress: Float): Int =
 +        (start + (end - start) * progress).roundToInt()
  
      private fun attachTouchListener() {
          var downParamsX = 0
-@@ -240,34 +1559,120 @@ class FloatingBubbleService : Service() {
+@@ -240,34 +1532,120 @@ class FloatingBubbleService : Service() {
          var downRawX    = 0f
          var downRawY    = 0f
          var isDragging  = false
@@ -2339,7 +2313,7 @@ index 856d4d7..30cc275 100644
                      true
                  }
  
-@@ -276,50 +1681,187 @@ class FloatingBubbleService : Service() {
+@@ -276,50 +1654,187 @@ class FloatingBubbleService : Service() {
          }
      }
  
@@ -2553,7 +2527,7 @@ index 856d4d7..30cc275 100644
      // -------------------------------------------------------------------------
      // Notification (required for foreground service)
      // -------------------------------------------------------------------------
-@@ -360,46 +1902,131 @@ class FloatingBubbleService : Service() {
+@@ -360,46 +1875,131 @@ class FloatingBubbleService : Service() {
      // Generic helpers
      // -------------------------------------------------------------------------
  
@@ -2719,10 +2693,10 @@ index 856d4d7..30cc275 100644
  }
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt
 new file mode 100644
-index 0000000..8ee96b5
+index 0000000..4ff4190
 --- /dev/null
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/java/com/rnfloatingbubble/MutterTextInputAccessibilityService.kt
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,299 @@
 +package com.rnfloatingbubble
 +
 +import android.accessibilityservice.AccessibilityService
@@ -2733,6 +2707,7 @@ index 0000000..8ee96b5
 +import android.content.Context
 +import android.content.Intent
 +import android.content.IntentFilter
++import android.graphics.Rect
 +import android.os.Build
 +import android.os.Bundle
 +import android.os.Handler
@@ -2869,6 +2844,7 @@ index 0000000..8ee96b5
 +        }
 +        serviceInfo = serviceInfo.apply {
 +            eventTypes = AccessibilityEvent.TYPE_VIEW_FOCUSED or
++                    AccessibilityEvent.TYPE_VIEW_CLICKED or // a tap on an already-focused text box
 +                    AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
 +                    AccessibilityEvent.TYPE_WINDOWS_CHANGED // keyboard opening/closing
 +            feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
@@ -2882,12 +2858,34 @@ index 0000000..8ee96b5
 +        if (event == null) return
 +
 +        BubbleTiming.log { "a11y event ${AccessibilityEvent.eventTypeToString(event.eventType)} ${event.packageName}/${event.className} eventTime=${event.eventTime}" }
++        val now = SystemClock.uptimeMillis()
 +        when (event.eventType) {
 +            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-+                if (isKeyboardShowing(event)) keyboardShownAt = SystemClock.uptimeMillis()
++                if (isKeyboardShowing(event)) {
++                    keyboardShownAt = now
++                    keyboardClosing = false
++                } else if (event.packageName?.toString() != packageName) {
++                    screenChangedAt = now
++                }
 +                syncFocusedInput()
 +            }
-+            AccessibilityEvent.TYPE_VIEW_FOCUSED,
++            // The user tapping a text box: the keyboard is coming. These events arrive at once,
++            // while the keyboard's own event is held back by Android until its window is listed
++            // (~180 ms later), so the bubble shows on the tap.
++            AccessibilityEvent.TYPE_VIEW_CLICKED -> if (isTextBox(event)) {
++                fieldTappedAt = now
++                keyboardClosing = false
++                syncFocusedInput()
++            }
++            AccessibilityEvent.TYPE_VIEW_FOCUSED -> {
++                // Focus that comes with a screen opening is the app's own (e.g. Messages focuses
++                // the reply box without a keyboard), so only a later focus counts as a tap.
++                if (isTextBox(event) && now - screenChangedAt > SCREEN_OPEN_FOCUS_MS) {
++                    fieldTappedAt = now
++                    keyboardClosing = false
++                }
++                syncFocusedInput()
++            }
 +            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> syncFocusedInput()
 +        }
 +    }
@@ -2923,17 +2921,52 @@ index 0000000..8ee96b5
 +        return pkg == ime && !cls.endsWith("Activity") // the keyboard's window, not its settings screen
 +    }
 +
++    private fun isTextBox(event: AccessibilityEvent): Boolean {
++        val cls = event.className?.toString() ?: return false
++        // EditText covers platform, AppCompat/Material, Compose and WebView text boxes.
++        return cls.endsWith("EditText") || cls.endsWith("AutoCompleteTextView")
++    }
++
++    /** When a text box was tapped / the screen last changed (uptime ms). */
++    private var fieldTappedAt = 0L
++    private var screenChangedAt = 0L
++
++    /** The keyboard window's last listed bounds, and whether it is sliding away. */
++    private var lastKeyboardBounds: Rect? = null
++    private var keyboardClosing = false
++
 +    private fun syncFocusedInput() {
 +        mainHandler.removeCallbacks(resync)
-+        // Trust the keyboard's "shown" announcement until the window list has caught up.
-+        val sinceShown = SystemClock.uptimeMillis() - keyboardShownAt
++        val now = SystemClock.uptimeMillis()
++
++        // The window list follows the keyboard as it slides (its bounds move, same size). Moving
++        // down as a whole means it is closing: leave on that first step, not when it is gone.
++        val bounds = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
++            ?.let { window -> Rect().also { window.getBoundsInScreen(it) } }
++        val previous = lastKeyboardBounds
++        lastKeyboardBounds = bounds
++        if (bounds == null) {
++            keyboardClosing = false
++        } else if (previous != null && bounds.width() == previous.width() && bounds.height() == previous.height()) {
++            if (bounds.top > previous.top) keyboardClosing = true      // sliding down: closing
++            else if (bounds.top < previous.top) keyboardClosing = false // sliding up: opening again
++        }
++
++        // Signals that arrive before the window list catches up, trusted for a moment.
++        val sinceShown = now - keyboardShownAt
++        val sinceTap = now - fieldTappedAt
 +        val announced = sinceShown < KEYBOARD_LIST_CATCH_UP_MS
-+        if (announced) mainHandler.postDelayed(resync, KEYBOARD_LIST_CATCH_UP_MS - sinceShown)
-+        val keyboardUp = announced || windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
++        val tapped = sinceTap < FIELD_TAP_GRACE_MS
++        val recheckIn = maxOf(
++            if (announced) KEYBOARD_LIST_CATCH_UP_MS - sinceShown else 0L,
++            if (tapped) FIELD_TAP_GRACE_MS - sinceTap else 0L,
++        )
++        if (recheckIn > 0) mainHandler.postDelayed(resync, recheckIn)
++
++        val keyboardUp = !keyboardClosing && (bounds != null || announced || tapped)
 +        mainHandler.removeCallbacks(hideBubble)
 +        if (!keyboardUp) {
-+            // Keyboard gone: leave with it. (The bubble's window usually sees it even earlier.)
-+            BubbleTiming.log { "sync: keyboard down -> hide" }
++            BubbleTiming.log { "sync: keyboard ${if (keyboardClosing) "closing" else "down"} -> hide" }
 +            FloatingBubbleService.hideForTextInput(this)
 +            return
 +        }
@@ -2945,7 +2978,7 @@ index 0000000..8ee96b5
 +            node.recycle()
 +            result
 +        } == true
-+        BubbleTiming.log { "sync: keyboardUp announced=$announced editable=$editable" }
++        BubbleTiming.log { "sync: keyboardUp listed=${bounds != null} announced=$announced tapped=$tapped editable=$editable" }
 +        if (editable) {
 +            FloatingBubbleService.showForTextInput(this)
 +        } else {
@@ -2959,6 +2992,10 @@ index 0000000..8ee96b5
 +private const val KEYBOARD_LIST_CATCH_UP_MS = 600L
 +/** Keyboard up but no editable focus yet (focus moving between views): wait this long. */
 +private const val FOCUS_SETTLE_MS = 100L
++/** After a tap on a text box, how long the bubble waits for the keyboard before leaving. */
++private const val FIELD_TAP_GRACE_MS = 600L
++/** A text box focused this soon after a screen opened was focused by the app, not a tap. */
++private const val SCREEN_OPEN_FOCUS_MS = 700L
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/res/values/strings.xml b/node_modules/@increase21/rn-floating-bubble/android/src/main/res/values/strings.xml
 index 5d3adb3..dd378b7 100644
 --- a/node_modules/@increase21/rn-floating-bubble/android/src/main/res/values/strings.xml
@@ -2971,13 +3008,13 @@ index 5d3adb3..dd378b7 100644
  </resources>
 diff --git a/node_modules/@increase21/rn-floating-bubble/android/src/main/res/xml/mutter_text_input_accessibility_service.xml b/node_modules/@increase21/rn-floating-bubble/android/src/main/res/xml/mutter_text_input_accessibility_service.xml
 new file mode 100644
-index 0000000..c5ad4a6
+index 0000000..0ba2404
 --- /dev/null
 +++ b/node_modules/@increase21/rn-floating-bubble/android/src/main/res/xml/mutter_text_input_accessibility_service.xml
 @@ -0,0 +1,8 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:accessibilityEventTypes="typeViewFocused|typeWindowStateChanged|typeWindowsChanged"
++    android:accessibilityEventTypes="typeViewFocused|typeViewClicked|typeWindowStateChanged|typeWindowsChanged"
 +    android:accessibilityFeedbackType="feedbackGeneric"
 +    android:canRetrieveWindowContent="true"
 +    android:description="@string/mutter_text_input_accessibility_description"
