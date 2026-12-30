@@ -10,8 +10,11 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 Third-party code keeps its own license:
 
 - Parts of agent/ and agent-android/ are ported from Stardive
-  (https://github.com/DanielOu1208/stardive), Apache License 2.0, and have been
-  modified. See LICENSES/Apache-2.0.txt.
+  (https://github.com/DanielOu1208/stardive), Copyright 2026 Daniel Ou, Apache
+  License 2.0, and have been modified. See LICENSES/Apache-2.0.txt.
+- .agents/skills/ and .claude/skills/ hold Supabase's agent skills
+  (https://github.com/supabase/agent-skills), Copyright (c) 2026 Supabase, MIT
+  License. See LICENSES/MIT-supabase-agent-skills.txt.
 - mobile/LICENSE is the MIT notice of the Expo template the app started from.
   It covers that template code, not the rest of mobile/.
 - Dependencies installed from package managers keep their own licenses.
