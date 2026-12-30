@@ -4,7 +4,7 @@
 
 An open-source voice agent for Android. It listens, reads the screen, taps through your apps and talks back, in English, Hindi, Bengali, Tamil, Hinglish and other Indian languages.
 
-[Try the open beta](https://lnkd.in/dHVbNuAA) · [License: AGPL-3.0](LICENSE)
+[Website](https://mutter.pranshukr006.workers.dev/) · [Try the open beta](https://lnkd.in/dHVbNuAA) · [License: AGPL-3.0](LICENSE)
 
 ## Speak your language
 
@@ -98,4 +98,10 @@ Sign-in comes from the Mutter app, so both apps must be signed with the same key
 
 ## License
 
-[AGPL-3.0-or-later](LICENSE). If you distribute a modified version or run it as a service, you must share your source. Parts ported from Stardive remain under [Apache-2.0](LICENSES/Apache-2.0.txt); see [NOTICE](NOTICE).
+[AGPL-3.0-or-later](LICENSE). You may use, change and share this code, as long as you:
+
+- keep the copyright and license notices, including [NOTICE](NOTICE);
+- say what you changed, and release your version under the same license;
+- share your full source with anyone you give the app to, and with anyone who uses your modified version over a network.
+
+Parts ported from Stardive remain under [Apache-2.0](LICENSES/Apache-2.0.txt); see [NOTICE](NOTICE).
